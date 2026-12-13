@@ -2,6 +2,11 @@
 
 All notable changes to the TollWall Android SDK. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Sample app: readable status bar icons (`enableEdgeToEdge`). No library change.
+- Docs: "Verified on device" section and emulator screenshots (Android 16 / API 36, WebView 133).
+
 ## 0.1.0
 
 First release.
