@@ -41,6 +41,15 @@ internal class FakeHttp : HttpClient {
     @Volatile var customerBody = free
     @Volatile var checkoutResponse = HttpResponse(200, emptyMap(), TestFiles.read("live/checkout_test.json"))
 
+    /** Valid user signatures by customer id. A wrong signature is always refused. */
+    @Volatile var signatures: Map<String, String> = emptyMap()
+
+    /** The project setting "require signed user ids". */
+    @Volatile var requireSignatures = false
+
+    /** How the events route answers: 200, or 202 with dropped events (daily cap). */
+    @Volatile var eventsStatus = 200
+
     /** When set, the customer becomes entitled after this many more customer reads. */
     @Volatile var proAfterReads = -1
 
@@ -64,7 +73,22 @@ internal class FakeHttp : HttpClient {
         if (request.headers["Authorization"] != "Bearer $KEY") return error(401, "unauthorized")
         val path = path(request)
         val body = JsonUtil.parseObject(request.body)
+        val userId = body?.string("app_user_id")
+            ?: Regex("^/customers/([^/]+)").find(path)?.let { java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }
+        val named = userId != null && !userId.startsWith("\$tw_anon:")
+        val signature = request.headers["X-Tollwall-User-Signature"]
+        val trusted = !named || (signature != null && signature == signatures[userId])
+        if (named && path != "/events") {
+            if (signature != null && signature != signatures[userId]) return error(401, "invalid_user_signature")
+            if (signature == null && requireSignatures) return error(401, "user_signature_required")
+        }
         return when {
+            path.endsWith("/manage-session") && request.method == "POST" ->
+                if (trusted) {
+                    HttpResponse(201, emptyMap(), "{\"url\":\"https://pay.tollwall.com/manage/ms_abc\",\"expires_at\":\"2026-12-13T21:00:00.000Z\"}")
+                } else {
+                    error(403, "user_signature_required")
+                }
             path == "/config" ->
                 if (request.headers["If-None-Match"] == configEtag) HttpResponse(304) else HttpResponse(200, mapOf("etag" to configEtag), configBody)
             path.startsWith("/customers/") && request.method == "GET" -> {
@@ -80,7 +104,12 @@ internal class FakeHttp : HttpClient {
             }
             path == "/events" -> {
                 synchronized(log) { acceptedEvents.add(body ?: emptyMap()) }
-                HttpResponse(200, emptyMap(), "{\"accepted\":${body?.list("events")?.size ?: 0}}")
+                val count = body?.list("events")?.size ?: 0
+                if (eventsStatus == 202) {
+                    HttpResponse(202, emptyMap(), "{\"accepted\":0,\"dropped\":$count}")
+                } else {
+                    HttpResponse(200, emptyMap(), "{\"accepted\":$count}")
+                }
             }
             else -> error(404, "not_found")
         }

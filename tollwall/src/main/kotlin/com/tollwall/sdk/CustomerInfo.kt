@@ -18,7 +18,8 @@ import java.util.Date
  * @property activeEntitlements identifiers of the entitlements that were active when the server
  * produced this object.
  * @property purchases the customer's purchases, newest state.
- * @property managementUrl a page where the customer can manage or cancel subscriptions.
+ * @property managementUrl always null. The API no longer returns a permanent manage link; use
+ * [Tollwall.manageSubscriptionsUrl] or [Tollwall.openManageSubscriptions]. Removed in the next version.
  * @property asOf when the server produced this object.
  */
 data class CustomerInfo(
@@ -27,17 +28,25 @@ data class CustomerInfo(
     val entitlements: Map<String, EntitlementInfo>,
     val activeEntitlements: Set<String>,
     val purchases: List<PurchaseInfo>,
-    val managementUrl: String?,
     val asOf: Date?,
+    @Deprecated("Always null: use Tollwall.manageSubscriptionsUrl() or Tollwall.openManageSubscriptions(activity).")
+    val managementUrl: String? = null,
 ) {
+    /** True when an active entitlement comes from a subscription (it has an end of period). */
+    val hasActiveSubscription: Boolean
+        get() = entitlements.values.any { it.active && it.expiresAt != null && it.store != "granted" }
+
     /** True when [identifier] was active when the server produced this object. */
     fun isActive(identifier: String): Boolean = identifier in activeEntitlements
 
     internal companion object {
-        /** Builds a CustomerInfo from the parsed API response; null when it is not one. */
-        fun fromMap(map: Map<String, Any?>?): CustomerInfo? {
-            if (map == null) return null
-            val appUserId = map.string("app_user_id") ?: return null
+        /**
+         * Builds a CustomerInfo from the parsed API response; null when it is not one. An empty
+         * answer (the project's new-customer cap was reached) is simply a customer with nothing.
+         */
+        fun fromMap(map: Map<String, Any?>?, fallbackUserId: String? = null): CustomerInfo? {
+            if (map == null || map.containsKey("error")) return null
+            val appUserId = map.string("app_user_id") ?: fallbackUserId ?: return null
             val entitlements = LinkedHashMap<String, EntitlementInfo>()
             map.obj("entitlements")?.forEach { (identifier, raw) ->
                 @Suppress("UNCHECKED_CAST")
@@ -76,7 +85,6 @@ data class CustomerInfo(
                 entitlements = entitlements,
                 activeEntitlements = active,
                 purchases = purchases,
-                managementUrl = map.string("management_url"),
                 asOf = IsoTime.parse(map.string("as_of"))?.let { Date(it) },
             )
         }

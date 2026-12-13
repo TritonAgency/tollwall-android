@@ -93,6 +93,16 @@ class MainActivity : ComponentActivity() {
 
                         OutlinedButton(
                             onClick = {
+                                // A fresh, short-lived link each time; opened in a Custom Tab.
+                                Tollwall.openManageSubscriptions(this@MainActivity) { error ->
+                                    message = "Manage subscription failed: ${error.code}"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("manage"),
+                        ) { Text("Manage subscription") }
+
+                        OutlinedButton(
+                            onClick = {
                                 Tollwall.reset()
                                 message = "Signed out: new anonymous customer"
                             },

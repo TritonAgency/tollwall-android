@@ -174,7 +174,7 @@ internal class PaywallSession(
             body["placement"] = info.placement
             if (info.variantId != null) body["variant_id"] = info.variantId
             if (core.options.returnUrl != null) body["return_url"] = core.options.returnUrl
-            val checkout = core.api.checkout(body)
+            val checkout = core.api.checkout(body, core.signatureFor(userId))
             when (checkout.string("store")) {
                 "test" -> {
                     val token = checkout.string("token") ?: throw ApiException(200, "internal", "Checkout without a token")
@@ -205,7 +205,7 @@ internal class PaywallSession(
             // Tell the server, so the token is spent; the outcome does not matter to the customer.
             core.scope.launch {
                 try {
-                    core.api.testPurchase(userId, previous.token, "cancel")
+                    core.api.testPurchase(userId, previous.token, "cancel", core.signatureFor(userId))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -215,7 +215,9 @@ internal class PaywallSession(
             return
         }
         launch(productIdentifier) {
-            val customer = core.applyCustomer(userId, core.api.testPurchase(userId, previous.token, "success"))
+            val customer = core.applyCustomer(
+                userId, core.api.testPurchase(userId, previous.token, "success", core.signatureFor(userId)),
+            )
             if (customer == null || customer.activeEntitlements.isEmpty()) {
                 throw ApiException(200, "internal", "The test purchase granted nothing")
             }
@@ -272,7 +274,7 @@ internal class PaywallSession(
         synchronized(lock) {
             job = core.scope.launch {
                 try {
-                    val customer = core.applyCustomer(userId, core.api.restore(userId))
+                    val customer = core.applyCustomer(userId, core.api.restore(userId, core.signatureFor(userId)))
                         ?: throw ApiException(200, "internal", "Unexpected restore response")
                     core.track("restore", userId, eventFields())
                     core.notify { it.onRestoreCompleted(customer) }

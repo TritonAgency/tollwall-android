@@ -6,7 +6,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.espresso.web.sugar.Web.onWebView
 import androidx.test.espresso.web.webdriver.DriverAtoms.findElement
@@ -55,7 +54,7 @@ class PaywallEndToEndTest {
 
         // The SDK's native test purchase sheet.
         eventually(30_000) {
-            onView(withText("Simulate purchase")).inRoot(isDialog()).perform(click())
+            onView(withText("Simulate purchase")).perform(click())
         }
 
         // The paywall closes, the feature callback ran once, the customer is Pro.

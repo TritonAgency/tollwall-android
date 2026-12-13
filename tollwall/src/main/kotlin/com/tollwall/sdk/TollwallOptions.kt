@@ -35,6 +35,11 @@ enum class LogLevel {
  * @property requestTimeoutMillis upper bound for the network calls that `register` waits for
  * (first configuration, customer refresh before a paywall). When it passes, the SDK decides with
  * what it has. Default 5 seconds.
+ * @property userSignatureProvider supplies the user signature of a signed-in customer when the SDK
+ * has none yet (see [Tollwall.identify]). It is called off the main thread, only for ids that are
+ * not anonymous, and its answer is remembered for that customer. Fetch the signature from **your
+ * server**, which computes `hex(HMAC-SHA256(signing secret, appUserId))`; never compute it in the
+ * app, because the signing secret must not ship inside one. Return null when none is available.
  * @property apiBaseUrl TollWall API origin. Only change it for a self-hosted or staging service.
  * @property paywallHost the only host the paywall WebView may navigate to.
  */
@@ -45,6 +50,7 @@ data class TollwallOptions(
     val configStalenessMillis: Long = 5 * 60 * 1000L,
     val offlineGraceMillis: Long = 3 * 24 * 60 * 60 * 1000L,
     val requestTimeoutMillis: Long = 5_000L,
+    val userSignatureProvider: (suspend (appUserId: String) -> String?)? = null,
     val apiBaseUrl: String = "https://api.tollwall.com",
     val paywallHost: String = "pay.tollwall.com",
 )

@@ -31,11 +31,22 @@ internal class EventQueue(
         entries.size
     }
 
-    /** The oldest events of one customer, at most [max] (the API takes 50 per call). */
-    fun peek(max: Int = 50): Batch? = synchronized(lock) {
+    /**
+     * The oldest events of one customer: at most [max] (the API takes 50 per call) and at most
+     * about [maxBytes] of JSON (the API takes 128 kB per call).
+     */
+    fun peek(max: Int = 50, maxBytes: Int = 100_000): Batch? = synchronized(lock) {
         load()
         val first = entries.firstOrNull() ?: return null
-        Batch(first.userId, entries.takeWhile { it.userId == first.userId }.take(max))
+        val picked = ArrayList<Entry>()
+        var bytes = 0
+        for (entry in entries) {
+            if (entry.userId != first.userId || picked.size >= max) break
+            bytes += JsonUtil.stringify(entry.event).toByteArray(Charsets.UTF_8).size + 1
+            if (picked.isNotEmpty() && bytes > maxBytes) break
+            picked.add(entry)
+        }
+        Batch(first.userId, picked)
     }
 
     fun remove(batch: Batch) {

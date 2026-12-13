@@ -2,12 +2,10 @@ package com.tollwall.sdk
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.http.SslError
@@ -20,7 +18,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.Window
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -38,6 +35,7 @@ import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -66,7 +64,9 @@ internal class PaywallActivity : Activity() {
     private lateinit var loadingView: View
     private lateinit var errorView: View
     private var webView: WebView? = null
-    private var testSheet: Dialog? = null
+    private var testSheet: View? = null
+    private var barInsets = Insets.NONE
+    private var pageHandlesInsets = true
     private var paywallHost = "pay.tollwall.com"
     private var pageShown = false
     private var pageFailed = false
@@ -113,7 +113,7 @@ internal class PaywallActivity : Activity() {
     @Deprecated("Deprecated in Java")
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        closeByUser()
+        if (testSheet != null) cancelTestSheet() else closeByUser()
     }
 
     override fun onDestroy() {
@@ -157,12 +157,53 @@ internal class PaywallActivity : Activity() {
         // Edge to edge: the page background runs under the system bars, the content is inset.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setBarIcons(resources.getBoolean(R.bool.tollwall_light_bars))
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            barInsets = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
             )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            applyInsets()
             WindowInsetsCompat.CONSUMED
+        }
+    }
+
+    /**
+     * Keeps content clear of the system bars. The page draws under the bars (its background and
+     * grid run edge to edge) and gets the insets as padding of its own shell; when the page cannot
+     * take them, the WebView is inset instead. Native views are always inset.
+     */
+    private fun applyInsets() {
+        val bars = barInsets
+        errorView.setPadding(dp(32) + bars.left, dp(32) + bars.top, dp(32) + bars.right, dp(32) + bars.bottom)
+        testSheet?.let { overlay ->
+            (overlay as? FrameLayout)?.getChildAt(0)?.setPadding(dp(24) + bars.left, dp(20), dp(24) + bars.right, dp(24) + bars.bottom)
+        }
+        val view = webView ?: return
+        val params = view.layoutParams as? FrameLayout.LayoutParams ?: return
+        val top = if (pageHandlesInsets) 0 else bars.top
+        val bottom = if (pageHandlesInsets) 0 else bars.bottom
+        if (params.leftMargin != bars.left || params.topMargin != top || params.rightMargin != bars.right || params.bottomMargin != bottom) {
+            params.setMargins(bars.left, top, bars.right, bottom)
+            view.layoutParams = params
+        }
+        if (pageShown) pushInsetsToPage()
+    }
+
+    /** Hands the vertical insets to the page (CSS pixels) as padding of its shell element. */
+    private fun pushInsetsToPage(then: (() -> Unit)? = null) {
+        val density = resources.displayMetrics.density
+        val top = Math.round(barInsets.top / density)
+        val bottom = Math.round(barInsets.bottom / density)
+        val script = "(function(t,b){try{var s=document.querySelector('.tw-shell');if(!s)return false;" +
+            "s.style.paddingTop='calc(12px + '+t+'px)';s.style.paddingBottom='calc(12px + '+b+'px)';return true}" +
+            "catch(e){return false}})($top,$bottom)"
+        webView?.evaluateJavascript(script) { result ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val handled = result == "true"
+            if (handled != pageHandlesInsets) {
+                pageHandlesInsets = handled
+                applyInsets()
+            }
+            then?.invoke()
         }
     }
 
@@ -176,7 +217,6 @@ internal class PaywallActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(32), dp(32), dp(32), dp(32))
         }
         column.addView(label(R.string.tollwall_error_title, 20f, R.color.tollwall_fg, bold = true).apply { gravity = Gravity.CENTER })
         column.addView(
@@ -263,6 +303,7 @@ internal class PaywallActivity : Activity() {
         val current = session ?: return
         pageShown = false
         pageFailed = false
+        pageHandlesInsets = true
         errorView.visibility = View.GONE
         loadingView.visibility = View.VISIBLE
         var view = webView
@@ -273,6 +314,7 @@ internal class PaywallActivity : Activity() {
                 root.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
         }
+        applyInsets()
         if (view == null || !PaywallUrls.isOnHost(current.url, paywallHost)) {
             showError()
             return
@@ -288,9 +330,14 @@ internal class PaywallActivity : Activity() {
         if (pageShown || pageFailed) return
         pageShown = true
         handler.removeCallbacks(loadTimeout)
-        loadingView.visibility = View.GONE
-        errorView.visibility = View.GONE
-        webView?.visibility = View.VISIBLE
+        // Reveal the page only once it has its insets, so it never flashes under the status bar.
+        pushInsetsToPage {
+            if (pageShown && !pageFailed) {
+                loadingView.visibility = View.GONE
+                errorView.visibility = View.GONE
+                webView?.visibility = View.VISIBLE
+            }
+        }
         val current = session ?: return
         current.onPresented()
         render(current.state.value)
@@ -441,14 +488,16 @@ internal class PaywallActivity : Activity() {
 
     // ---------------------------------------------------------------- test purchase sheet
 
+    /**
+     * The native "Test purchase" bottom sheet: a scrim over the paywall with the sheet at the
+     * bottom edge, running under the navigation bar and padded by its inset.
+     */
     private fun showTestSheet(state: PurchaseState.AwaitingTestConfirmation) {
-        if (testSheet?.isShowing == true || isFinishing || isDestroyed) return
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        if (testSheet != null || isFinishing || isDestroyed) return
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(20), dp(24), dp(24))
+            isClickable = true // taps on the sheet itself do not reach the scrim
             val radius = dp(20).toFloat()
             background = GradientDrawable().apply {
                 setColor(color(R.color.tollwall_sheet))
@@ -498,26 +547,25 @@ internal class PaywallActivity : Activity() {
             filledButton(R.string.tollwall_test_simulate) { session?.confirmTestPurchase(simulate = true) },
             spaced(top = 24),
         )
-        sheet.addView(plainButton(R.string.tollwall_test_cancel) { dialog.cancel() }, spaced(top = 8))
+        sheet.addView(plainButton(R.string.tollwall_test_cancel) { cancelTestSheet() }, spaced(top = 8))
 
-        dialog.setContentView(sheet)
-        dialog.setCanceledOnTouchOutside(true)
-        dialog.setOnCancelListener { session?.confirmTestPurchase(simulate = false) }
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(MATCH_PARENT, WRAP_CONTENT)
-            setGravity(Gravity.BOTTOM)
-            setWindowAnimations(android.R.style.Animation_InputMethod)
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(SCRIM_COLOR)
+            isClickable = true
+            setOnClickListener { cancelTestSheet() } // a tap outside the sheet cancels
         }
-        testSheet = dialog
-        dialog.show()
+        overlay.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        testSheet = overlay
+        applyInsets()
+    }
+
+    private fun cancelTestSheet() {
+        session?.confirmTestPurchase(simulate = false)
     }
 
     private fun hideTestSheet() {
-        testSheet?.let {
-            it.setOnCancelListener(null)
-            if (it.isShowing) it.dismiss()
-        }
+        testSheet?.let { root.removeView(it) }
         testSheet = null
     }
 
@@ -526,6 +574,7 @@ internal class PaywallActivity : Activity() {
         private const val STATE_PAUSED_FOR_BROWSER = "tollwall_paused_for_browser"
         private const val BRIDGE_NAME = "TollwallAndroid"
         private const val LOAD_TIMEOUT_MILLIS = 20_000L
+        private const val SCRIM_COLOR = 0x99000000.toInt()
 
         fun intent(context: Context, sessionId: String): Intent =
             Intent(context, PaywallActivity::class.java).putExtra(EXTRA_SESSION, sessionId)

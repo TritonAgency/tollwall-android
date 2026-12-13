@@ -2,10 +2,26 @@
 
 All notable changes to the TollWall Android SDK. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.2.0
 
-- Sample app: readable status bar icons (`enableEdgeToEdge`). No library change.
-- Docs: "Verified on device" section and emulator screenshots (Android 16 / API 36, WebView 133).
+Follows the API's security review. Source compatible with 0.1.0 apart from the deprecation.
+
+- **Manage links**: `Tollwall.manageSubscriptionsUrl()` and `Tollwall.openManageSubscriptions(activity)`
+  mint a short-lived link (`POST /v1/sdk/customers/:id/manage-session`) and open it in a Custom Tab.
+- **Deprecated**: `CustomerInfo.managementUrl` is always null (the API no longer returns it) and
+  will be removed in the next version. New: `CustomerInfo.hasActiveSubscription`.
+- **Signed user ids**: `Tollwall.identify(appUserId, attributes, userSignature)` and
+  `TollwallOptions.userSignatureProvider`; the signature is sent as `X-Tollwall-User-Signature`
+  with every request for a signed-in customer. It must be computed on your server.
+  `TollwallUserSignatureException` for `user_signature_required` / `invalid_user_signature`;
+  cached entitlements are kept. With `signed_user_ids_required` and no signature the SDK warns
+  once and works from its cache.
+- **Events**: a `202 { accepted, dropped }` answer is final (dropped events are never retried);
+  params over 1 kB are left out; batches stay under 128 kB.
+- An empty CustomerInfo (project at its new-customer cap) is a customer without entitlements.
+- Paywall screen: the page background now runs edge to edge under the system bars (the page gets
+  the insets as padding), and the test purchase sheet runs under the navigation bar.
+- Sample app: "Manage subscription" button, readable status bar icons.
 
 ## 0.1.0
 

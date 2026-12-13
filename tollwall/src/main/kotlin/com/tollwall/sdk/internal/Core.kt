@@ -5,6 +5,7 @@ import com.tollwall.sdk.PaywallInfo
 import com.tollwall.sdk.TollwallException
 import com.tollwall.sdk.TollwallListener
 import com.tollwall.sdk.TollwallOptions
+import com.tollwall.sdk.TollwallUserSignatureException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -72,6 +73,8 @@ internal class Core(
 
     @Volatile private var lastFlushFailureAt = 0L
 
+    @Volatile private var warnedSignatureRequired = false
+
     private val configMutex = Mutex()
     private val customerMutex = Mutex()
     private val identityMutex = Mutex()
@@ -79,6 +82,9 @@ internal class Core(
 
     private class Identity(var appUserId: String, var anonymousId: String) {
         var aliasPending: String? = null
+
+        /** The customer's user signature, from identify() or the app's provider. Null for anonymous ids. */
+        var userSignature: String? = null
         var identifyPending: Boolean = false
         val attributes = LinkedHashMap<String, Any?>()
         val pendingAttributes = LinkedHashMap<String, Any?>()
@@ -118,6 +124,7 @@ internal class Core(
             loadedIdentity = Identity(saved.string("app_user_id") ?: savedAnonymous, savedAnonymous)
             loadedIdentity.aliasPending = saved.string("alias_pending")
             loadedIdentity.identifyPending = saved.bool("identify_pending")
+            loadedIdentity.userSignature = saved.string("user_signature")
             saved.obj("attributes")?.let { loadedIdentity.attributes.putAll(it) }
             saved.obj("pending_attributes")?.let { loadedIdentity.pendingAttributes.putAll(it) }
         } else {
@@ -169,6 +176,7 @@ internal class Core(
             target.pendingAttributes.clear()
         }
         target.aliasPending = if (wasAnonymous && !toAnonymous) target.anonymousId else null
+        target.userSignature = null // a signature belongs to one customer id
         target.identifyPending = true
         target.appUserId = appUserId
     }
@@ -180,6 +188,7 @@ internal class Core(
                 "anonymous_id" to identity.anonymousId,
                 "alias_pending" to identity.aliasPending,
                 "identify_pending" to identity.identifyPending,
+                "user_signature" to identity.userSignature,
                 "attributes" to LinkedHashMap(identity.attributes),
                 "pending_attributes" to LinkedHashMap(identity.pendingAttributes),
             )
@@ -191,7 +200,79 @@ internal class Core(
 
     fun userId(): String = synchronized(lock) { identity.appUserId }
 
-    fun identify(appUserId: String, attributes: Map<String, Any?>) {
+    /**
+     * The signature to send for [userId]: none for anonymous ids, otherwise the one given to
+     * identify() or, failing that, whatever the app's provider returns (asked once, then kept).
+     */
+    suspend fun signatureFor(userId: String): String? {
+        if (userId.startsWith(ANONYMOUS_PREFIX)) return null
+        synchronized(lock) {
+            if (identity.appUserId != userId) return null
+            identity.userSignature?.let { return it }
+        }
+        val provider = options.userSignatureProvider ?: return null
+        val provided = try {
+            provider(userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn(e) { "The user signature provider threw" }
+            null
+        }
+        if (provided.isNullOrBlank()) return null
+        val stored = synchronized(lock) {
+            if (identity.appUserId == userId) {
+                identity.userSignature = provided
+                true
+            } else {
+                false
+            }
+        }
+        if (stored) persistIdentity()
+        return provided
+    }
+
+    /**
+     * True when the project requires signed ids and there is none for [userId]: the request would
+     * only be refused, so it is not sent and the SDK keeps working from its cache.
+     */
+    private fun blockedWithoutSignature(userId: String, signature: String?): Boolean {
+        if (signature != null || userId.startsWith(ANONYMOUS_PREFIX)) return false
+        if (synchronized(lock) { config?.signedUserIdsRequired } != true) return false
+        if (!warnedSignatureRequired) {
+            warnedSignatureRequired = true
+            log.warn {
+                "This project requires signed user ids, and there is no user signature for the current customer. " +
+                    "Pass userSignature to Tollwall.identify() or set TollwallOptions.userSignatureProvider " +
+                    "(compute it on your server). Using cached entitlements until then."
+            }
+        }
+        return true
+    }
+
+    /** A refused signature never touches the cache; a stale one from the provider is asked for again. */
+    private fun noteSignatureError(userId: String, error: Throwable) {
+        if (!Api.isSignatureError(error)) return
+        val code = (error as ApiException).code
+        log.warn { "User signature problem ($code): cached entitlements are kept" }
+        if (code == Api.CODE_SIGNATURE_INVALID && options.userSignatureProvider != null) {
+            val cleared = synchronized(lock) {
+                if (identity.appUserId == userId && identity.userSignature != null) {
+                    identity.userSignature = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (cleared) persistIdentity()
+        }
+    }
+
+    private fun signatureRequired(): ApiException = ApiException(
+        401, Api.CODE_SIGNATURE_REQUIRED, "A user signature is required for this customer",
+    )
+
+    fun identify(appUserId: String, attributes: Map<String, Any?>, userSignature: String? = null) {
         if (!isValidUserId(appUserId)) {
             log.error { "identify: invalid appUserId, ignored" }
             return
@@ -206,6 +287,12 @@ internal class Core(
                     switched = true
                     customerFetchedAt = 0L
                     infoFlow.value = null
+                }
+                if (!userSignature.isNullOrBlank() && !appUserId.startsWith(ANONYMOUS_PREFIX)) {
+                    if (identity.userSignature != userSignature) {
+                        identity.userSignature = userSignature
+                        identity.identifyPending = true // tell the server again, now with proof
+                    }
                 }
                 mergeAttributesLocked(cleaned)
             }
@@ -273,20 +360,26 @@ internal class Core(
             Snapshot(identity.appUserId, identity.aliasPending, identity.identifyPending, LinkedHashMap(identity.pendingAttributes))
         }
         if (!snapshot.identify && snapshot.attributes.isEmpty()) return@withLock
+        val signature = signatureFor(snapshot.userId)
+        if (blockedWithoutSignature(snapshot.userId, signature)) return@withLock // stays pending
         var done = false
         var body: String? = null
         try {
             body = if (snapshot.identify) {
-                api.identify(snapshot.userId, snapshot.alias, snapshot.attributes)
+                api.identify(snapshot.userId, snapshot.alias, snapshot.attributes, signature)
             } else {
-                api.setAttributes(snapshot.userId, snapshot.attributes)
+                api.setAttributes(snapshot.userId, snapshot.attributes, signature)
             }
             done = true
         } catch (e: IOException) {
             log.debug { "Identity sync postponed: offline" }
         } catch (e: ApiException) {
-            log.warn { "Identity sync rejected: ${e.code}" }
-            done = e.status in 400..499 && e.status != 429 // a retry would be rejected again
+            if (Api.isSignatureError(e)) {
+                noteSignatureError(snapshot.userId, e) // stays pending until a signature works
+            } else {
+                log.warn { "Identity sync rejected: ${e.code}" }
+                done = e.status in 400..499 && e.status != 429 // a retry would be rejected again
+            }
         }
         if (!done) return@withLock
         synchronized(lock) {
@@ -358,24 +451,27 @@ internal class Core(
             Pair(identity.appUserId, infoFlow.value != null && clock() - customerFetchedAt < options.customerInfoStalenessMillis)
         }
         if (fresh && !force) return@withLock null
+        val signature = signatureFor(userId)
+        if (blockedWithoutSignature(userId, signature)) return@withLock signatureRequired()
         try {
-            applyCustomer(userId, api.customer(userId))
+            applyCustomer(userId, api.customer(userId, signature))
             null
         } catch (e: IOException) {
             log.debug { "Customer refresh failed: offline" }
             e
         } catch (e: ApiException) {
-            log.warn { "Customer refresh failed: ${e.code}" }
+            if (Api.isSignatureError(e)) noteSignatureError(userId, e) else log.warn { "Customer refresh failed: ${e.code}" }
             e
         }
     }
 
     /** One direct read for [userId], ignoring staleness. Null when it fails. */
     suspend fun fetchCustomer(userId: String): CustomerInfo? = try {
-        applyCustomer(userId, api.customer(userId))
+        applyCustomer(userId, api.customer(userId, signatureFor(userId)))
     } catch (e: IOException) {
         null
     } catch (e: ApiException) {
+        noteSignatureError(userId, e)
         null
     }
 
@@ -388,7 +484,7 @@ internal class Core(
      * Returns the parsed object either way; null when the body is not a CustomerInfo.
      */
     fun applyCustomer(userId: String, body: String): CustomerInfo? {
-        val info = CustomerInfo.fromMap(JsonUtil.parseObject(body)) ?: return null
+        val info = CustomerInfo.fromMap(JsonUtil.parseObject(body), userId) ?: return null
         val changed: Boolean
         synchronized(lock) {
             if (identity.appUserId != userId) return info
@@ -434,7 +530,7 @@ internal class Core(
             loaded.await()
             val userId = userId()
             try {
-                val info = applyCustomer(userId, api.restore(userId))
+                val info = applyCustomer(userId, api.restore(userId, signatureFor(userId)))
                     ?: throw ApiException(200, "internal", "Unexpected restore response")
                 track("restore", null, null)
                 notify { it.onRestoreCompleted(info) }
@@ -442,6 +538,29 @@ internal class Core(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                noteSignatureError(userId, e)
+                Result.failure(e)
+            }
+        }.await()
+        return result.getOrElse { throw toPublic(it) }
+    }
+
+    /**
+     * Mints a manage link for the current customer (`POST .../manage-session`). The link is
+     * short-lived and binds to the first browser that opens it, so open it right away.
+     */
+    suspend fun manageSubscriptionsUrl(): String {
+        val result = scope.async {
+            loaded.await()
+            val userId = userId()
+            try {
+                val url = api.manageSession(userId, signatureFor(userId)).string("url")
+                if (url == null || !PaywallUrls.isHttps(url)) throw ApiException(201, "internal", "Manage session without a URL")
+                Result.success(url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                noteSignatureError(userId, e)
                 Result.failure(e)
             }
         }.await()
@@ -611,6 +730,11 @@ internal class Core(
         event["name"] = name
         event["at"] = IsoTime.format(clock())
         fields?.forEach { (key, value) -> if (value != null) event[key] = value }
+        val params = event["params"]
+        if (params != null && JsonUtil.stringify(params).toByteArray(Charsets.UTF_8).size > MAX_EVENT_PARAMS_BYTES) {
+            log.debug { "Event \"$name\": params over 1 kB were left out" }
+            event.remove("params")
+        }
         scope.launch {
             loaded.await()
             events.add(userId ?: userId(), event)
@@ -643,7 +767,8 @@ internal class Core(
         while (true) {
             val batch = events.peek() ?: break
             try {
-                api.events(batch.userId, batch.entries.map { it.event })
+                // Any 2xx is final, also a 202 that reports dropped events: those are never sent again.
+                api.events(batch.userId, batch.entries.map { it.event }, signatureFor(batch.userId))
                 events.remove(batch)
             } catch (e: IOException) {
                 lastFlushFailureAt = clock()
@@ -681,7 +806,21 @@ internal class Core(
 
     fun toPublic(error: Throwable): TollwallException = when (error) {
         is TollwallException -> error
-        is ApiException -> TollwallException(error.code, error.message ?: "Request failed", error)
+        is ApiException -> if (Api.isSignatureError(error)) {
+            TollwallUserSignatureException(
+                error.code,
+                if (error.code == Api.CODE_SIGNATURE_REQUIRED) {
+                    "TollWall needs a user signature for this customer. Pass userSignature to Tollwall.identify() or set " +
+                        "TollwallOptions.userSignatureProvider; compute it on your server, never in the app."
+                } else {
+                    "TollWall rejected the user signature of this customer. It must be hex(HMAC-SHA256(signing secret, " +
+                        "appUserId)), computed on your server for exactly this id and environment."
+                },
+                error,
+            )
+        } else {
+            TollwallException(error.code, error.message ?: "Request failed", error)
+        }
         is IOException -> TollwallException("network", "TollWall could not be reached", error)
         else -> TollwallException("internal", error.message ?: "Unexpected error", error)
     }
@@ -694,6 +833,7 @@ internal class Core(
         const val FLUSH_AT = 20
         const val FLUSH_DELAY_MILLIS = 5_000L
         const val FLUSH_BACKOFF_MILLIS = 30_000L
+        const val MAX_EVENT_PARAMS_BYTES = 1_000
 
         private val RESERVED = setOf("null", "none", "unknown", "anonymous", "guest", "0", "-1")
 
