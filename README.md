@@ -28,7 +28,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.TritonAgency:tollwall-android:v0.1.0")
+    implementation("com.github.TritonAgency:tollwall-android:v0.2.0")
 }
 ```
 
@@ -73,6 +73,38 @@ Tollwall.reset()                                         // sign out: a new anon
 val info = Tollwall.restore()                            // suspend
 ```
 
+Let the customer manage or cancel a subscription:
+
+```kotlin
+Tollwall.openManageSubscriptions(activity) { error -> /* TollwallException, main thread */ }
+val url = Tollwall.manageSubscriptionsUrl()   // suspend; valid 10 minutes, open it right away
+```
+
+### Customer ids and user signatures
+
+A public key ships inside the app, so anyone can extract it: with a key alone, the `appUserId` is
+the only credential. Whoever knows a customer's id can read that customer's entitlements. Use ids
+that cannot be guessed, or sign them.
+
+- Anonymous ids (`$tw_anon:<uuid>`, made by the SDK) are unguessable and need nothing.
+- Do not use emails, usernames or sequential numbers as `appUserId` unless you sign them.
+- A **user signature** is `hex(HMAC-SHA256(signing secret, appUserId))`. **Your server** computes
+  it (the signing secret comes from the TollWall dashboard) and hands it to the app after sign-in.
+  Never compute it on the device: the signing secret must never ship inside an app.
+
+```kotlin
+Tollwall.identify("user_123", userSignature = signatureFromYourServer)
+
+// or let the SDK ask when it needs one (called off the main thread, result remembered):
+TollwallOptions(userSignatureProvider = { appUserId -> myApi.tollwallSignature(appUserId) })
+```
+
+The SDK sends the signature as `X-Tollwall-User-Signature` with every request for that customer.
+A project can require signatures for all signed-in ids. When a signature is missing or wrong, the
+SDK keeps working from its cache (cached entitlements are never wiped), logs one clear warning,
+and the suspend functions throw `TollwallUserSignatureException`. A manage link for a signed-in
+customer always needs a valid signature.
+
 ### Return deep link (web checkout)
 
 When a product is sold through Stripe, checkout opens in a Custom Tab and returns to your app
@@ -103,7 +135,7 @@ Everything is on the `Tollwall` object and safe to call from the main thread.
 | Call | What it does |
 |---|---|
 | `configure(context, apiKey, appUserId = null, options = TollwallOptions())` | Sets the SDK up. Returns at once; caches load and refresh in the background. |
-| `identify(appUserId, attributes = emptyMap())` | Switches to a signed-in customer. An anonymous customer's purchases move to it. Retried until the server accepts it. |
+| `identify(appUserId, attributes = emptyMap(), userSignature = null)` | Switches to a signed-in customer. An anonymous customer's purchases move to it. Retried until the server accepts it. |
 | `setAttributes(map)` | Customer attributes (`user.<key>` in placement rules). String, number or boolean; `null` deletes a key. |
 | `reset()` | Signs out: forgets the customer and starts a new anonymous one. |
 | `register(activity, placement, params = emptyMap()) { feature }` | The gate. Runs `feature` or shows the paywall (see below). `feature` runs on the main thread, at most once. |
@@ -111,20 +143,25 @@ Everything is on the `Tollwall` object and safe to call from the main thread.
 | `customerInfoFlow: StateFlow<CustomerInfo?>` | The cached `CustomerInfo`, updated on every read from the server. |
 | `hasEntitlement(identifier): Boolean` | From the cache. Stays true offline until the cached expiry plus a 3-day grace. |
 | `suspend restore(): CustomerInfo` | Re-reads the customer's purchases from the stores. |
+| `suspend manageSubscriptionsUrl(): String` | A fresh, short-lived link to the customer's subscription page. |
+| `openManageSubscriptions(activity, onError = null)` | Fetches that link and opens it in a Custom Tab. |
 | `handleDeepLink(intent): Boolean` | Handles the web checkout return link. |
 | `listener: TollwallListener?` | Paywall presented / dismissed, purchase started / completed / canceled / failed, restore, customer info updated. Called on the main thread. |
 | `isConfigured`, `SDK_VERSION` | |
 
 `TollwallOptions`: `logLevel` (default `WARN`), `returnUrl`, `customerInfoStalenessMillis` (5 min),
 `configStalenessMillis` (5 min), `offlineGraceMillis` (3 days), `requestTimeoutMillis` (5 s),
-`apiBaseUrl`, `paywallHost`.
+`userSignatureProvider`, `apiBaseUrl`, `paywallHost`.
 
 `CustomerInfo`: `appUserId`, `environment`, `entitlements` (by identifier: `active`,
 `productIdentifier`, `store`, `periodType`, `purchasedAt`, `expiresAt`, `willRenew`),
-`activeEntitlements`, `purchases`, `managementUrl`, `asOf`.
+`activeEntitlements`, `purchases`, `hasActiveSubscription`, `asOf`. (`managementUrl` is deprecated
+and always null: the API no longer hands out permanent manage links; use `manageSubscriptionsUrl()`.)
 
 Errors from the suspend functions are `TollwallException(code, message)`: an API error code such
 as `product_not_found`, `network` when the service cannot be reached, or `not_configured`.
+`TollwallUserSignatureException` (codes `user_signature_required`, `invalid_user_signature`) is the
+subclass for signature problems.
 
 ### What `register` decides
 
@@ -174,7 +211,9 @@ app                     SDK                         pay.tollwall.com        api.
   `open_url` open outside the app, https only.
 - Analytics events (`placement_registered`, `paywall_open`, `paywall_close`, `paywall_decline`,
   `holdout`, `purchase_start`, `purchase_cancel`, `purchase_fail`, `purchase_complete`, `restore`)
-  are batched, persisted and sent in the background. The queue is bounded (200 events, 7 days).
+  are batched, persisted and sent in the background. The queue is bounded (200 events, 7 days),
+  event params over 1 kB are left out, and events the server drops at a project's daily cap are
+  never sent again.
 
 ## Good to know
 
@@ -201,13 +240,21 @@ Exercised by hand (adb-driven) on an emulator running Android 16 (API 36) with t
 WebView 133.0.6943.137, 1080x2400, against the live test environment. Screenshots are in
 [`docs/screenshots/device/`](docs/screenshots/device/).
 
+Version 0.2.0:
+
+- Fresh anonymous customer: `add_server` opens the paywall; the page background runs edge to
+  edge under the status and navigation bars, the content stays clear of them; light and dark.
+- Plan, button, native test purchase sheet (runs under the navigation bar, padded by its inset),
+  "Simulate purchase": the paywall closes, the feature runs, the customer is entitled.
+- Sheet "Cancel" returns to the paywall; back closes the paywall without running the feature.
+- `openManageSubscriptions` for the anonymous customer who bought a test subscription:
+  `manage-session` answers 201 and the page opens in a Custom Tab with the subscription and its
+  cancel button.
+- Events: every `POST /v1/sdk/events` answered 200.
+
+Version 0.1.0 (unchanged code paths):
+
 - First launch with the network off (no cached configuration): `register` fails open and runs the feature.
-- Fresh anonymous customer: `add_server` with `server_count = 2` opens the paywall. The page fits
-  the screen with no horizontal scroll, the button is visible without scrolling, nothing sits under
-  the status or navigation bar, and it follows the system dark mode (also when toggled while open).
-- Close button and the back button dismiss the paywall; the gated feature does not run.
-- Choosing a plan and tapping the button opens the native test purchase sheet (light and dark);
-  "Simulate purchase" closes the paywall, runs the feature and the customer is entitled.
 - After killing and relaunching the app: still entitled from the cache, no paywall.
 - Airplane mode, relaunch: still entitled, both placements run, no crash.
 - After clearing the app data: a new anonymous customer is gated again.
@@ -215,14 +262,12 @@ WebView 133.0.6943.137, 1080x2400, against the live test environment. Screenshot
   loads the page once the network is back; "Not now" closes without running the feature.
 
 Not exercised on a device: Stripe checkout in a Custom Tab and the return deep link (the demo
-project has no Stripe key), and the restore button of the page.
-
-Known cosmetic limits: the test purchase sheet ends above the navigation bar instead of running
-under it, and the inset bands above and below the page are plain background without the page's grid.
+project has no Stripe key), the restore button of the page, and signed user ids (unit tests only).
 
 ![Paywall, light](docs/screenshots/device/03-paywall-light.png)
 ![Paywall, dark](docs/screenshots/device/04-paywall-dark.png)
 ![Test purchase sheet](docs/screenshots/device/05-test-purchase-sheet.png)
+![Manage subscription](docs/screenshots/device/11-manage-subscription.png)
 
 ## Development
 

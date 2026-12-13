@@ -64,9 +64,29 @@ interface TollwallListener {
  *
  * @property code the API error code (for example `product_not_found`), `network` when the
  * service could not be reached, or `not_configured` when [Tollwall.configure] was not called.
+ * Signature problems arrive as the subclass [TollwallUserSignatureException].
  */
-class TollwallException(
+open class TollwallException(
     val code: String,
     message: String,
     cause: Throwable? = null,
 ) : Exception(message, cause)
+
+/**
+ * TollWall refused a request because of the customer's user signature: it is missing where the
+ * project requires one (`user_signature_required`) or it does not match (`invalid_user_signature`).
+ *
+ * The app must supply a signature for signed-in customers: pass `userSignature` to
+ * [Tollwall.identify] or set [TollwallOptions.userSignatureProvider]. The signature is
+ * `hex(HMAC-SHA256(signing secret, appUserId))` and must be computed on **your server**; the
+ * signing secret must never ship inside an app. Cached entitlements stay in place when this
+ * happens.
+ */
+class TollwallUserSignatureException(
+    code: String,
+    message: String,
+    cause: Throwable? = null,
+) : TollwallException(code, message, cause) {
+    /** True when a signature was required but none was sent; false when the one sent was wrong. */
+    val isMissing: Boolean get() = code == "user_signature_required"
+}

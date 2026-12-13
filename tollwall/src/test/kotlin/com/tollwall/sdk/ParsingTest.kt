@@ -51,7 +51,9 @@ class ParsingTest {
         assertTrue(info.entitlements.isEmpty())
         assertTrue(info.activeEntitlements.isEmpty())
         assertTrue(info.purchases.isEmpty())
-        assertTrue(info.managementUrl!!.startsWith("https://pay.tollwall.com/manage/"))
+        @Suppress("DEPRECATION")
+        assertNull(info.managementUrl)
+        assertFalse(info.hasActiveSubscription)
         assertEquals(IsoTime.parse("2026-12-13T18:47:01.045Z"), info.asOf!!.time)
     }
 
@@ -172,5 +174,32 @@ class ParsingTest {
         assertNull(CssColor.parse(null))
         assertTrue(CssColor.isLight(0xFFFFF9EC.toInt()))
         assertFalse(CssColor.isLight(0xFF12101F.toInt()))
+    }
+
+    @Test
+    fun emptyCustomerAtTheNewCustomerCap() {
+        // With an id echoed back, and with nothing but empty collections.
+        val echoed = CustomerInfo.fromMap(
+            JsonUtil.parseObject("""{"app_user_id":"u_9","environment":"live","entitlements":{},"active_entitlements":[],"purchases":[]}"""),
+        )!!
+        assertTrue(echoed.activeEntitlements.isEmpty() && echoed.purchases.isEmpty())
+        val bare = CustomerInfo.fromMap(JsonUtil.parseObject("""{"entitlements":{},"active_entitlements":[],"purchases":[]}"""), "u_9")!!
+        assertEquals("u_9", bare.appUserId)
+        assertTrue(bare.activeEntitlements.isEmpty())
+        assertNull(CustomerInfo.fromMap(JsonUtil.parseObject("""{"error":{"code":"plan_limit","message":"x"}}"""), "u_9"))
+    }
+
+    @Test
+    fun subscriptionsAreRecognized() {
+        val body = TestFiles.read("live/customer_pro.json").replace("\"expires_at\":null", "\"expires_at\":\"2027-01-01T00:00:00.000Z\"")
+        assertTrue(CustomerInfo.fromMap(JsonUtil.parseObject(body))!!.hasActiveSubscription)
+        assertFalse(CustomerInfo.fromMap(JsonUtil.parseObject(TestFiles.read("live/customer_pro.json")))!!.hasActiveSubscription)
+    }
+
+    @Test
+    fun configReportsRequiredSignatures() {
+        val live = TestFiles.read("live/config.json")
+        assertFalse(SdkConfig.parse(live)!!.signedUserIdsRequired)
+        assertTrue(SdkConfig.parse(live.replace("\"environment\":\"test\"", "\"environment\":\"test\",\"signed_user_ids_required\":true"))!!.signedUserIdsRequired)
     }
 }

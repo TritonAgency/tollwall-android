@@ -10,7 +10,11 @@ import com.tollwall.sdk.internal.Log
 import com.tollwall.sdk.internal.PaywallPresenter
 import com.tollwall.sdk.internal.PaywallSession
 import com.tollwall.sdk.internal.UrlConnectionHttpClient
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -83,7 +87,7 @@ object Tollwall {
                 if (existing.apiKey != apiKey) {
                     android.util.Log.w(TAG, "configure() was already called with another key; ignored")
                 } else if (appUserId != null) {
-                    existing.identify(appUserId, emptyMap())
+                    existing.identify(appUserId, emptyMap(), null)
                 }
                 return
             }
@@ -123,12 +127,21 @@ object Tollwall {
      * purchases move to [appUserId] (the anonymous id becomes an alias). Works offline: the call
      * is repeated on the next start until the server accepts it.
      *
+     * Public keys ship inside apps, so with a key alone the id is the only credential: use ids
+     * that cannot be guessed, or sign them. A user signature is
+     * `hex(HMAC-SHA256(signing secret, appUserId))`. **Compute it on your server** and hand it to
+     * the app after sign-in; never compute it on the device, because the signing secret must not
+     * ship inside an app. The SDK sends it as `X-Tollwall-User-Signature` with every request for
+     * this customer. Projects can require signatures for all signed-in ids.
+     *
      * @param attributes customer attributes to set at the same time (see [setAttributes]).
+     * @param userSignature the signature your server computed for [appUserId], or null. See also
+     * [TollwallOptions.userSignatureProvider].
      */
     @JvmStatic
     @JvmOverloads
-    fun identify(appUserId: String, attributes: Map<String, Any?> = emptyMap()) {
-        core?.identify(appUserId, attributes) ?: notConfigured("identify")
+    fun identify(appUserId: String, attributes: Map<String, Any?> = emptyMap(), userSignature: String? = null) {
+        core?.identify(appUserId, attributes, userSignature) ?: notConfigured("identify")
     }
 
     /**
@@ -216,6 +229,56 @@ object Tollwall {
     @JvmStatic
     suspend fun restore(): CustomerInfo =
         (core ?: throw TollwallException("not_configured", "Call Tollwall.configure() first")).restore()
+
+    /**
+     * A fresh link to the page where the customer manages or cancels subscriptions. The link is
+     * valid for ten minutes and binds to the first browser that opens it: open it right away (or
+     * use [openManageSubscriptions]) and do not store or share it.
+     *
+     * Works for anonymous customers and for signed-in customers with a user signature.
+     *
+     * @throws TollwallUserSignatureException when the customer is signed in and no valid user
+     * signature was supplied (see [identify]).
+     * @throws TollwallException when the server cannot be reached or refuses the request.
+     */
+    @JvmStatic
+    suspend fun manageSubscriptionsUrl(): String =
+        (core ?: throw TollwallException("not_configured", "Call Tollwall.configure() first")).manageSubscriptionsUrl()
+
+    /**
+     * Opens the customer's subscription page in a Custom Tab (see [manageSubscriptionsUrl]).
+     * Returns at once; the link is fetched in the background.
+     *
+     * @param activity the activity to open the page from. Only held weakly.
+     * @param onError called on the main thread when the link could not be made or opened, for
+     * example with a [TollwallUserSignatureException].
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun openManageSubscriptions(activity: Activity, onError: ((TollwallException) -> Unit)? = null) {
+        val current = core
+        if (current == null) {
+            notConfigured("openManageSubscriptions")
+            onError?.invoke(TollwallException("not_configured", "Call Tollwall.configure() first"))
+            return
+        }
+        val reference = WeakReference(activity)
+        current.scope.launch(current.main) {
+            try {
+                val url = current.manageSubscriptionsUrl()
+                val host = reference.get()
+                if (host != null && !host.isFinishing && !host.isDestroyed) {
+                    CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(host, Uri.parse(url))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TollwallException) {
+                onError?.invoke(e)
+            } catch (e: Exception) {
+                onError?.invoke(TollwallException("internal", e.message ?: "The page could not be opened", e))
+            }
+        }
+    }
 
     /**
      * Handles the deep link a web checkout returns to (see [TollwallOptions.returnUrl]). Call it

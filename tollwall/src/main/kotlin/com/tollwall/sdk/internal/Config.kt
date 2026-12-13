@@ -35,6 +35,9 @@ internal data class ProductDef(
 /** The parsed `/v1/sdk/config` document. Placements stay raw: the evaluator reads them as-is. */
 internal class SdkConfig(raw: Map<String, Any?>) {
     val environment: String? = raw.string("environment")
+
+    /** The project refuses signed-in (not anonymous) customer ids that carry no user signature. */
+    val signedUserIdsRequired: Boolean = raw.bool("signed_user_ids_required")
     val placements: Map<String, Map<String, Any?>>
     val paywalls: Map<String, PaywallDef>
     val products: Map<String, ProductDef>
