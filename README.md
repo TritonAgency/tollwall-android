@@ -195,6 +195,35 @@ app                     SDK                         pay.tollwall.com        api.
 only). `./gradlew :sample:installDebug` runs it; `sample/src/androidTest` holds the emulator
 end-to-end test that buys through the paywall against the live test environment.
 
+## Verified on device
+
+Exercised by hand (adb-driven) on an emulator running Android 16 (API 36) with the system
+WebView 133.0.6943.137, 1080x2400, against the live test environment. Screenshots are in
+[`docs/screenshots/device/`](docs/screenshots/device/).
+
+- First launch with the network off (no cached configuration): `register` fails open and runs the feature.
+- Fresh anonymous customer: `add_server` with `server_count = 2` opens the paywall. The page fits
+  the screen with no horizontal scroll, the button is visible without scrolling, nothing sits under
+  the status or navigation bar, and it follows the system dark mode (also when toggled while open).
+- Close button and the back button dismiss the paywall; the gated feature does not run.
+- Choosing a plan and tapping the button opens the native test purchase sheet (light and dark);
+  "Simulate purchase" closes the paywall, runs the feature and the customer is entitled.
+- After killing and relaunching the app: still entitled from the cache, no paywall.
+- Airplane mode, relaunch: still entitled, both placements run, no crash.
+- After clearing the app data: a new anonymous customer is gated again.
+- Paywall opened with the network off (configuration cached): native error state; "Try again"
+  loads the page once the network is back; "Not now" closes without running the feature.
+
+Not exercised on a device: Stripe checkout in a Custom Tab and the return deep link (the demo
+project has no Stripe key), and the restore button of the page.
+
+Known cosmetic limits: the test purchase sheet ends above the navigation bar instead of running
+under it, and the inset bands above and below the page are plain background without the page's grid.
+
+![Paywall, light](docs/screenshots/device/03-paywall-light.png)
+![Paywall, dark](docs/screenshots/device/04-paywall-dark.png)
+![Test purchase sheet](docs/screenshots/device/05-test-purchase-sheet.png)
+
 ## Development
 
 ```sh
