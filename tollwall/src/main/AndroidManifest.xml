@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application>
+        <activity
+            android:name=".PaywallActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/tollwall_PaywallTheme" />
+
+        <!--
+            Receives the web checkout return deep link. It has no intent filter here: an app that
+            uses a return URL declares this activity again in its own manifest with
+            android:exported="true" and an intent filter for its scheme (see the README).
+        -->
+        <activity
+            android:name=".TollwallReturnActivity"
+            android:theme="@android:style/Theme.NoDisplay" />
+    </application>
+</manifest>
