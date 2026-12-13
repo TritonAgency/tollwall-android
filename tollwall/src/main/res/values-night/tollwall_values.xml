@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tollwall_bg">#12101F</color>
+    <color name="tollwall_fg">#F4EFE3</color>
+    <color name="tollwall_muted">#A9A4BC</color>
+    <color name="tollwall_accent">#FF7A47</color>
+    <color name="tollwall_on_accent">#17132B</color>
+    <color name="tollwall_sheet">#1D1A30</color>
+    <color name="tollwall_badge">#FFD23F</color>
+    <color name="tollwall_on_badge">#17132B</color>
+    <bool name="tollwall_light_bars">false</bool>
+
+    <style name="tollwall_PaywallTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tollwall_bg</item>
+        <item name="android:colorAccent">@color/tollwall_accent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

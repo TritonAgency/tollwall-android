@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tollwall_bg">#FFF9EC</color>
+    <color name="tollwall_fg">#17132B</color>
+    <color name="tollwall_muted">#6B6780</color>
+    <color name="tollwall_accent">#FF6B35</color>
+    <color name="tollwall_on_accent">#17132B</color>
+    <color name="tollwall_sheet">#FFFFFF</color>
+    <color name="tollwall_badge">#FFD23F</color>
+    <color name="tollwall_on_badge">#17132B</color>
+    <bool name="tollwall_light_bars">true</bool>
+
+    <string name="tollwall_loading">Loading</string>
+    <string name="tollwall_error_title">This page could not be loaded</string>
+    <string name="tollwall_error_message">Check your connection and try again.</string>
+    <string name="tollwall_try_again">Try again</string>
+    <string name="tollwall_not_now">Not now</string>
+    <string name="tollwall_test_title">Test purchase</string>
+    <string name="tollwall_test_badge">TEST</string>
+    <string name="tollwall_test_notice">This is the TollWall test store. No real charge is made.</string>
+    <string name="tollwall_test_simulate">Simulate purchase</string>
+    <string name="tollwall_test_cancel">Cancel</string>
+    <string name="tollwall_restore_none">No active purchases were found for this account.</string>
+    <string name="tollwall_purchase_error">Something went wrong. Please try again.</string>
+    <string name="tollwall_purchase_pending">Your purchase is still processing. It will unlock shortly.</string>
+
+    <style name="tollwall_PaywallTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/tollwall_bg</item>
+        <item name="android:colorAccent">@color/tollwall_accent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
