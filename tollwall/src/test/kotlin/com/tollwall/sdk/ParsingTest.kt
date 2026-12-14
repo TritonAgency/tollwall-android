@@ -76,6 +76,15 @@ class ParsingTest {
     }
 
     @Test
+    fun playStoreProductId() {
+        val withId = ProductDef.fromMap(mapOf("identifier" to "pro_monthly", "stores" to listOf("play_store"), "play_store_product_id" to "com.example.pro.monthly"))!!
+        assertEquals("com.example.pro.monthly", withId.playStoreProductId)
+        // Older API versions do not send the field.
+        assertNull(ProductDef.fromMap(mapOf("identifier" to "pro_monthly"))!!.playStoreProductId)
+        assertNull(ProductDef.fromMap(mapOf("identifier" to "pro_monthly", "play_store_product_id" to null))!!.playStoreProductId)
+    }
+
+    @Test
     fun checkoutProduct() {
         val checkout = JsonUtil.parseObject(TestFiles.read("live/checkout_test.json"))!!
         assertEquals("test", checkout.string("store"))

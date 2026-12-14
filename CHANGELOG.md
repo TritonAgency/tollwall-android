@@ -2,6 +2,11 @@
 
 All notable changes to the TollWall Android SDK. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.2.1
+
+- Reads each product's `play_store_product_id` from the configuration (null when the project has not
+  set one or the API is older), ready for Google Play Billing. No behavior change.
+
 ## 0.2.0
 
 Follows the API's security review. Source compatible with 0.1.0 apart from the deprecation.

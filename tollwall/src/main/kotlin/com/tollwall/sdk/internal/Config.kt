@@ -13,6 +13,8 @@ internal data class ProductDef(
     val formattedPeriod: String?,
     val entitlements: List<String>,
     val stores: List<String>,
+    /** The Google Play product id (`play_store_product_id`), for Play Billing; null when not set. */
+    val playStoreProductId: String? = null,
 ) {
     companion object {
         /** A product as `/v1/sdk/config` and `/v1/sdk/checkout` describe it. */
@@ -27,6 +29,7 @@ internal data class ProductDef(
                 formattedPeriod = price?.string("formatted_period"),
                 entitlements = map.strings("entitlements"),
                 stores = map.strings("stores"),
+                playStoreProductId = map.string("play_store_product_id"),
             )
         }
     }

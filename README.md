@@ -28,7 +28,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.TritonAgency:tollwall-android:v0.2.0")
+    implementation("com.github.TritonAgency:tollwall-android:v0.2.1")
 }
 ```
 
@@ -226,7 +226,8 @@ app                     SDK                         pay.tollwall.com        api.
   prefix plus the last 4 characters only.
 - **R8 / ProGuard**: consumer rules ship with the library; nothing to add.
 - **Dark mode**: the paywall follows the system setting in apps that target API 33 or higher.
-- **Not included yet**: Google Play Billing.
+- **Not included yet**: Google Play Billing. The configuration already carries each product's Google
+  Play product id (`play_store_product_id`), which the SDK reads for it.
 
 ## Sample app
 
