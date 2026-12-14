@@ -2,6 +2,7 @@ package com.tollwall.sdk.internal
 
 import com.tollwall.sdk.CustomerInfo
 import com.tollwall.sdk.PaywallInfo
+import com.tollwall.sdk.TollwallEvent
 import com.tollwall.sdk.TollwallException
 import com.tollwall.sdk.TollwallListener
 import com.tollwall.sdk.TollwallOptions
@@ -52,6 +53,7 @@ internal class Core(
     private val infoFlow: MutableStateFlow<CustomerInfo?>,
     private val listenerProvider: () -> TollwallListener?,
     private val newUuid: () -> String = { UUID.randomUUID().toString() },
+    private val eventHub: EventHub = EventHub(),
 ) {
     val scope = CoroutineScope(SupervisorJob() + io)
     val api = Api(http, options.apiBaseUrl, apiKey, clientHeaders, log)
@@ -70,6 +72,9 @@ internal class Core(
     private var device: Map<String, Any?> = emptyMap()
     private var flushJob: Job? = null
     private var flushImmediate = false
+
+    /** The active entitlements last seen for the current customer; null before its first load. */
+    private var lastSeenEntitlements: Set<String>? = null
 
     @Volatile private var lastFlushFailureAt = 0L
 
@@ -162,6 +167,7 @@ internal class Core(
             }
             customerFetchedAt = if (info != null) infoAt else 0L
             infoFlow.value = info
+            lastSeenEntitlements = info?.activeEntitlements
         }
         if (switched) persistIdentity()
     }
@@ -287,6 +293,7 @@ internal class Core(
                     switched = true
                     customerFetchedAt = 0L
                     infoFlow.value = null
+                    lastSeenEntitlements = null // another customer: its first load is not a change
                 }
                 if (!userSignature.isNullOrBlank() && !appUserId.startsWith(ANONYMOUS_PREFIX)) {
                     if (identity.userSignature != userSignature) {
@@ -323,6 +330,7 @@ internal class Core(
                 identity = Identity(anonymous, anonymous)
                 customerFetchedAt = 0L
                 infoFlow.value = null
+                lastSeenEntitlements = null
             }
             store.remove(FILE_CUSTOMER)
             persistIdentity()
@@ -486,17 +494,22 @@ internal class Core(
     fun applyCustomer(userId: String, body: String): CustomerInfo? {
         val info = CustomerInfo.fromMap(JsonUtil.parseObject(body), userId) ?: return null
         val changed: Boolean
+        val entitlementsChanged: Boolean
         synchronized(lock) {
             if (identity.appUserId != userId) return info
             customerFetchedAt = clock()
             changed = infoFlow.value?.copy(asOf = null) != info.copy(asOf = null)
             infoFlow.value = info
+            val previous = lastSeenEntitlements
+            entitlementsChanged = previous != null && previous != info.activeEntitlements
+            lastSeenEntitlements = info.activeEntitlements
         }
         store.write(
             FILE_CUSTOMER,
             JsonUtil.stringify(mapOf("app_user_id" to userId, "fetched_at" to clock().toDouble(), "body" to body)),
         )
         if (changed) notify { it.onCustomerInfoUpdated(info) }
+        if (entitlementsChanged) emitEvent("entitlements_changed", null)
         return info
     }
 
@@ -735,6 +748,7 @@ internal class Core(
             log.debug { "Event \"$name\": params over 1 kB were left out" }
             event.remove("params")
         }
+        emitEvent(name, fields)
         scope.launch {
             loaded.await()
             events.add(userId ?: userId(), event)
@@ -788,6 +802,24 @@ internal class Core(
 
     fun pendingEventCount(): Int = events.size()
 
+    /**
+     * Hands an event to the app's event listeners (spec section 8.3) on the main dispatcher. Only
+     * the flat, non-personal properties go out; `entitlements` is added where the spec asks.
+     */
+    fun emitEvent(name: String, fields: Map<String, Any?>?) {
+        if (eventHub.isEmpty) return
+        val properties = LinkedHashMap<String, Any>()
+        for (key in EventHub.PROPERTY_KEYS) {
+            when (val value = fields?.get(key)) {
+                is String, is Number, is Boolean -> properties[key] = value
+            }
+        }
+        EventHub.environment(apiKey)?.let { properties["environment"] = it }
+        if (name in EVENTS_WITH_ENTITLEMENTS) properties["entitlements"] = activeEntitlements().joinToString(",")
+        val event = TollwallEvent(name, properties)
+        scope.launch(main) { eventHub.dispatch(event, log) }
+    }
+
     // ---------------------------------------------------------------- listener
 
     fun listener(): TollwallListener? = listenerProvider()
@@ -834,6 +866,8 @@ internal class Core(
         const val FLUSH_DELAY_MILLIS = 5_000L
         const val FLUSH_BACKOFF_MILLIS = 30_000L
         const val MAX_EVENT_PARAMS_BYTES = 1_000
+
+        private val EVENTS_WITH_ENTITLEMENTS = setOf("entitlements_changed", "purchase_complete", "restore")
 
         private val RESERVED = setOf("null", "none", "unknown", "anonymous", "guest", "0", "-1")
 

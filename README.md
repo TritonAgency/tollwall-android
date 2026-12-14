@@ -28,7 +28,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.TritonAgency:tollwall-android:v0.2.1")
+    implementation("com.github.TritonAgency:tollwall-android:v0.3.0")
 }
 ```
 
@@ -146,6 +146,7 @@ Everything is on the `Tollwall` object and safe to call from the main thread.
 | `suspend manageSubscriptionsUrl(): String` | A fresh, short-lived link to the customer's subscription page. |
 | `openManageSubscriptions(activity, onError = null)` | Fetches that link and opens it in a Custom Tab. |
 | `handleDeepLink(intent): Boolean` | Handles the web checkout return link. |
+| `onEvent(listener): TollwallSubscription` | Analytics events for your own tools (see [Use your own analytics](#use-your-own-analytics)). |
 | `listener: TollwallListener?` | Paywall presented / dismissed, purchase started / completed / canceled / failed, restore, customer info updated. Called on the main thread. |
 | `isConfigured`, `SDK_VERSION` | |
 
@@ -214,6 +215,44 @@ app                     SDK                         pay.tollwall.com        api.
   are batched, persisted and sent in the background. The queue is bounded (200 events, 7 days),
   event params over 1 kB are left out, and events the server drops at a project's daily cap are
   never sent again.
+
+## Use your own analytics
+
+`Tollwall.onEvent` hands you every analytics event the SDK sees, so you can forward it to any tool
+from the app itself. It can be called before `configure`, and returns a subscription to cancel.
+
+```kotlin
+val subscription = Tollwall.onEvent { event ->
+    myAnalytics.track("tollwall_${event.name}", event.properties)
+}
+// later: subscription.cancel()
+```
+
+- Called on the main thread, after the SDK has handled the event. An exception in your listener is
+  caught and logged; it never blocks a paywall or a purchase.
+- `event.name`: the events above plus `entitlements_changed` (the customer's active entitlements
+  changed since the SDK last saw them; not sent for a customer's first load).
+- `event.properties`: flat strings, numbers and booleans, absent when unknown: `placement`,
+  `paywall_id`, `variant_id`, `rule_id`, `product_identifier`, `environment` (`test` or `live`),
+  and `entitlements` (active ids, comma-separated) on `entitlements_changed`, `purchase_complete`
+  and `restore`. No customer id or other personal data.
+
+**Microsoft Clarity**: pass the two functions of the Clarity SDK your app already includes.
+TollWall does not depend on Clarity.
+
+```kotlin
+Tollwall.onEvent(
+    ClarityAdapter(
+        sendCustomEvent = { Clarity.sendCustomEvent(it) },
+        setCustomTag = { key, value -> Clarity.setCustomTag(key, value) },
+    ),
+)
+```
+
+For each event it sets every property as the custom tag `tollwall_<key>` (at most 255 characters),
+then sends the custom event `tollwall_<name>`, for example `tollwall_purchase_complete`.
+
+Server-side destinations such as Umami are forwarded by TollWall's servers and need nothing in the app.
 
 ## Good to know
 

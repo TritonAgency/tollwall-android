@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.tollwall.sdk.internal.Core
+import com.tollwall.sdk.internal.EventHub
 import com.tollwall.sdk.internal.FileStore
 import com.tollwall.sdk.internal.Log
 import com.tollwall.sdk.internal.PaywallPresenter
@@ -58,6 +59,20 @@ object Tollwall {
     @JvmStatic
     @Volatile
     var listener: TollwallListener? = null
+
+    private val eventHub = EventHub()
+
+    /**
+     * Adds a listener for the SDK's analytics events, to forward them to your own analytics tool
+     * (for Microsoft Clarity, use [ClarityAdapter]). The listener is called on the main thread,
+     * after the SDK has handled the event; an exception it throws is caught and logged, and never
+     * affects a paywall or a purchase. Can be called before [configure]. See [TollwallEvent] for
+     * the event names and properties.
+     *
+     * @return a subscription; call [TollwallSubscription.cancel] to remove the listener.
+     */
+    @JvmStatic
+    fun onEvent(listener: TollwallEventListener): TollwallSubscription = eventHub.add(listener)
 
     /** True once [configure] was called. */
     @JvmStatic
@@ -116,6 +131,7 @@ object Tollwall {
                 requestedUserId = appUserId,
                 infoFlow = customerInfoState,
                 listenerProvider = { listener },
+                eventHub = eventHub,
             )
             core = created
             created.start()

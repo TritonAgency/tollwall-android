@@ -2,6 +2,15 @@
 
 All notable changes to the TollWall Android SDK. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.0
+
+- **Event hook**: `Tollwall.onEvent(listener)` returns a `TollwallSubscription`. The listener gets
+  each analytics event as a `TollwallEvent(name, properties)` on the main thread, so apps can
+  forward TollWall events to their own analytics. Exceptions in listeners are caught. New
+  client-only event `entitlements_changed`. See "Use your own analytics" in the README.
+- **Microsoft Clarity**: `ClarityAdapter(sendCustomEvent, setCustomTag)` sends events as
+  `tollwall_<name>` with `tollwall_<key>` custom tags. No Clarity dependency.
+
 ## 0.2.1
 
 - Reads each product's `play_store_product_id` from the configuration (null when the project has not
