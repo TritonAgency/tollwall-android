@@ -141,6 +141,7 @@ internal class Harness(scheduler: TestCoroutineScheduler) {
     var now = 1_800_000_000_000L
     val flow = MutableStateFlow<CustomerInfo?>(null)
     val listener = RecordingListener()
+    val hub = com.tollwall.sdk.internal.EventHub()
     var featureRuns = 0
     val presented = ArrayList<String>()
     private var uuid = 0
@@ -151,6 +152,7 @@ internal class Harness(scheduler: TestCoroutineScheduler) {
             io = dispatcher, main = dispatcher, deviceProvider = { mapOf("platform" to "android", "country" to "US") },
             clientHeaders = mapOf("X-Tollwall-Platform" to "android"), log = Log.NONE, requestedUserId = userId,
             infoFlow = flow, listenerProvider = { listener }, newUuid = { "00000000-0000-4000-8000-" + (++uuid).toString().padStart(12, '0') },
+            eventHub = hub,
         ).also { it.start() }
 
     val presenter = PaywallPresenter { presented.add(it); true }
