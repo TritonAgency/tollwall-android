@@ -2,6 +2,12 @@
 
 All notable changes to the TollWall Android SDK. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.1
+
+- `entitlements_changed` now also fires when `identify` or `reset` switches to a customer whose
+  active entitlements differ from what the app last saw (SPEC §8.3), like the web and Flutter SDKs.
+- The `entitlements` property lists the ids sorted, so the same set always reads the same.
+
 ## 0.3.0
 
 - **Event hook**: `Tollwall.onEvent(listener)` returns a `TollwallSubscription`. The listener gets

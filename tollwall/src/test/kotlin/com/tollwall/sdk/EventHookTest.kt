@@ -123,6 +123,33 @@ class EventHookTest {
     }
 
     @Test
+    fun entitlementsChangedFiresOnUserSwitch() = harnessTest { scope ->
+        val received = record()
+        val core = core()
+        scope.advanceUntilIdle() // first load: free, no event
+
+        // Signing in to a customer with access is a change.
+        http.customerBody = http.pro
+        core.identify("user_b", emptyMap())
+        scope.advanceUntilIdle()
+        assertEquals(listOf("entitlements_changed"), received.map { it.name })
+        assertEquals("pro", received.single().properties["entitlements"])
+
+        // Another customer with the same access: no event.
+        received.clear()
+        core.identify("user_c", emptyMap())
+        scope.advanceUntilIdle()
+        assertTrue(received.isEmpty())
+
+        // Signing out to a fresh anonymous customer without access is a change.
+        http.customerBody = http.free
+        core.reset()
+        scope.advanceUntilIdle()
+        assertEquals(listOf("entitlements_changed"), received.map { it.name })
+        assertEquals("", received.single().properties["entitlements"])
+    }
+
+    @Test
     fun restoreCarriesTheEntitlements() = harnessTest { scope ->
         val received = record()
         val core = core()

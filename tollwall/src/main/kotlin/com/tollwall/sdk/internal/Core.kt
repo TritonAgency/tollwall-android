@@ -293,7 +293,8 @@ internal class Core(
                     switched = true
                     customerFetchedAt = 0L
                     infoFlow.value = null
-                    lastSeenEntitlements = null // another customer: its first load is not a change
+                    // lastSeenEntitlements stays: the new customer's first load is compared with
+                    // what the app last saw, so a switch that changes access fires entitlements_changed.
                 }
                 if (!userSignature.isNullOrBlank() && !appUserId.startsWith(ANONYMOUS_PREFIX)) {
                     if (identity.userSignature != userSignature) {
@@ -330,7 +331,7 @@ internal class Core(
                 identity = Identity(anonymous, anonymous)
                 customerFetchedAt = 0L
                 infoFlow.value = null
-                lastSeenEntitlements = null
+                // lastSeenEntitlements stays (see identify): signing out of a paid account is a change.
             }
             store.remove(FILE_CUSTOMER)
             persistIdentity()
@@ -815,7 +816,7 @@ internal class Core(
             }
         }
         EventHub.environment(apiKey)?.let { properties["environment"] = it }
-        if (name in EVENTS_WITH_ENTITLEMENTS) properties["entitlements"] = activeEntitlements().joinToString(",")
+        if (name in EVENTS_WITH_ENTITLEMENTS) properties["entitlements"] = activeEntitlements().sorted().joinToString(",")
         val event = TollwallEvent(name, properties)
         scope.launch(main) { eventHub.dispatch(event, log) }
     }

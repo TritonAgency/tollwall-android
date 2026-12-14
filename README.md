@@ -28,7 +28,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.TritonAgency:tollwall-android:v0.3.0")
+    implementation("com.github.TritonAgency:tollwall-android:v0.3.1")
 }
 ```
 
